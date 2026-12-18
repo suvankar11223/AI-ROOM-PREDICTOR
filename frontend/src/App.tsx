@@ -11,8 +11,14 @@ import {
 } from 'lucide-react'
 import neighbourhoods from './data/neighbourhoods.json'
 import metrics from './data/model-metrics.json'
+import {
+  checkApiHealth,
+  predictRoomType,
+  type ListingFeatures,
+  type PredictionMode
+} from './services/api'
 
-type Mode = 'without_reviews' | 'with_reviews'
+type Mode = PredictionMode
 type Room = 'Entire home/apt' | 'Private room' | 'Shared room'
 type Page = 'Overview' | 'Predictor' | 'Model Insights'
 type ListingFormData = {
@@ -65,7 +71,6 @@ const initial: ListingFormData = {
   number_of_reviews: '48',
   reviews_per_month: '2.4'
 }
-const API = import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 const pct = (value: number) => `${(value * 100).toFixed(1)}%`
 
 function Input({
@@ -281,10 +286,15 @@ export default function App() {
   )
 
   useEffect(() => {
-    void fetch(`${API}/api/v1/health`)
-      .then(response => (response.ok ? response.json() : Promise.reject()))
+    const controller = new AbortController()
+    void checkApiHealth(controller.signal)
       .then(health => setApi(health.models_loaded ? 'online' : 'offline'))
-      .catch(() => setApi('offline'))
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setApi('offline')
+        }
+      })
+    return () => controller.abort()
   }, [])
 
   function updateField<K extends keyof ListingFormData>(key: K, value: ListingFormData[K]) {
@@ -300,7 +310,7 @@ export default function App() {
     const start = Date.now()
 
     try {
-      const listing: Record<string, string | number | null> = {
+      const listing: ListingFeatures = {
         neighbourhood_group: form.neighbourhood_group,
         neighbourhood: form.neighbourhood,
         latitude: Number(form.latitude),
@@ -317,20 +327,7 @@ export default function App() {
           form.reviews_per_month.trim() === '' ? null : Number(form.reviews_per_month)
       }
 
-      const response = await fetch(`${API}/api/v1/predict`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, listing })
-      })
-      const body = await response.json()
-
-      if (!response.ok) {
-        throw new Error(
-          typeof body.detail === 'string'
-            ? body.detail
-            : 'Prediction request rejected. Check the input values.'
-        )
-      }
+      const body = await predictRoomType(mode, listing)
 
       await new Promise(resolve =>
         window.setTimeout(resolve, Math.max(0, 2000 - (Date.now() - start)))

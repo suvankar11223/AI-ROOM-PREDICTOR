@@ -1,6 +1,8 @@
 """Validated inference helpers for the NYC Airbnb room-type model bundles."""
 from __future__ import annotations
+
 from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -87,7 +89,9 @@ def predict(bundle: dict, listing_data) -> pd.DataFrame:
         predictions = np.asarray(classes, dtype=object)[np.argmax(probabilities, axis=1)]
 
     result = pd.DataFrame({"predicted_room_type": predictions}, index=frame.index)
-    result["predicted_class_probability"] = [probabilities[i, classes.index(label)] for i, label in enumerate(predictions)]
+    result["predicted_class_probability"] = [
+        probabilities[i, classes.index(label)] for i, label in enumerate(predictions)
+    ]
     for i, label in enumerate(classes):
         result[f"probability_{label}"] = probabilities[:, i]
     return result

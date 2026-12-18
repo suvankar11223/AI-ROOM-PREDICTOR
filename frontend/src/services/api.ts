@@ -1,5 +1,3 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'
-
 export type PredictionMode = 'without_reviews' | 'with_reviews'
 
 export interface ListingFeatures {
@@ -24,19 +22,83 @@ export interface PredictionResponse {
   disclaimer: string
 }
 
-export async function predictRoomType(mode: PredictionMode, listing: ListingFeatures): Promise<PredictionResponse> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/predict`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode, listing }),
-  })
+export interface HealthResponse {
+  status: string
+  models_loaded: boolean
+  version?: string
+  environment?: string
+}
 
+export function resolveApiBaseUrl(
+  configuredUrl: string | undefined = import.meta.env.VITE_API_BASE_URL,
+  isDev: boolean = import.meta.env.DEV
+): string {
+  const trimmed = configuredUrl?.trim()
+  if (trimmed) {
+    return trimmed.replace(/\/+$/, '')
+  }
+  return isDev ? 'http://127.0.0.1:8000' : ''
+}
+
+const API_BASE_URL = resolveApiBaseUrl()
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs)
+  const externalSignal = init.signal
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort()
+    } else {
+      externalSignal.addEventListener('abort', () => controller.abort(), { once: true })
+    }
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    globalThis.clearTimeout(timer)
+  }
+}
+
+export async function checkApiHealth(signal?: AbortSignal): Promise<HealthResponse> {
+  const response = await fetchWithTimeout(
+    `${API_BASE_URL}/api/v1/health`,
+    { method: 'GET', signal },
+    10000
+  )
   if (!response.ok) {
-    const payload = await response.json().catch(() => null)
+    throw new Error(`Health check failed with status ${response.status}.`)
+  }
+  return response.json() as Promise<HealthResponse>
+}
+
+export async function predictRoomType(
+  mode: PredictionMode,
+  listing: ListingFeatures
+): Promise<PredictionResponse> {
+  const response = await fetchWithTimeout(
+    `${API_BASE_URL}/api/v1/predict`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, listing }),
+    },
+    15000
+  )
+
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) {
     const detail = payload?.detail
-    const message = typeof detail === 'string' ? detail : 'The prediction request could not be completed.'
+    const message =
+      typeof detail === 'string'
+        ? detail
+        : 'Prediction request rejected. Check the input values.'
     throw new Error(message)
   }
 
-  return response.json() as Promise<PredictionResponse>
+  return payload as PredictionResponse
 }

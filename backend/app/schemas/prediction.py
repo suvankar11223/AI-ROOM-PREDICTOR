@@ -4,18 +4,18 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class ListingFeatures(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     neighbourhood_group: str = Field(min_length=1, max_length=80)
     neighbourhood: str = Field(min_length=1, max_length=120)
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
-    price: float = Field(ge=0)
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    price: float = Field(ge=0, allow_inf_nan=False)
     minimum_nights: int = Field(ge=0)
     availability_365: int = Field(ge=0, le=365)
     calculated_host_listings_count: int = Field(ge=0)
     number_of_reviews: int | None = Field(default=None, ge=0)
-    reviews_per_month: float | None = Field(default=None, ge=0)
+    reviews_per_month: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class PredictionRequest(BaseModel):

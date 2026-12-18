@@ -20,3 +20,11 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# Deployment / CI temporary outputs
+.vercel/
+junit-*.xml
+sbom/
+
+.vercel
+.env*.local
