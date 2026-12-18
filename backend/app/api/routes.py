@@ -3,12 +3,33 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
 
-from app.core.config import API_VERSION
+from app.core.config import API_TITLE, API_VERSION
 from app.schemas.prediction import PredictionRequest, PredictionResponse
 from app.services.prediction_service import predict_listing
 
 router = APIRouter(prefix="/api/v1", tags=["prediction"])
 health_router = APIRouter(tags=["health"])
+
+
+@health_router.get("/")
+def service_root(request: Request):
+    registry = request.app.state.model_registry
+    settings = getattr(request.app.state, "settings", None)
+    payload: dict[str, object] = {
+        "service": API_TITLE,
+        "version": API_VERSION,
+        "status": "ok" if registry.ready else "not_ready",
+        "models_loaded": bool(registry.ready),
+        "endpoints": {
+            "health": "/health/ready",
+            "models": "/api/v1/models",
+            "predict": "/api/v1/predict",
+            "metrics": "/api/v1/metrics",
+        },
+    }
+    if settings is not None and settings.enable_api_docs:
+        payload["docs"] = "/docs"
+    return payload
 
 
 def _readiness_payload(request: Request) -> tuple[int, dict[str, object]]:
