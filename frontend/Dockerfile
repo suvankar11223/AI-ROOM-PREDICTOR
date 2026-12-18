@@ -16,6 +16,10 @@ RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
 
+USER root
+RUN apk upgrade --no-cache
+USER 101
+
 COPY --chown=nginx:nginx frontend/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=builder --chown=nginx:nginx /build/dist /usr/share/nginx/html
 
