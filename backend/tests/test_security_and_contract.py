@@ -41,6 +41,9 @@ def _make_settings(**overrides) -> Settings:
 def test_liveness_and_readiness_endpoints():
     test_app = create_app(settings=_make_settings(), registry=ModelRegistry())
     with TestClient(test_app) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert root.json()["models_loaded"] is True
         paths = (
             "/health",
             "/health/live",
