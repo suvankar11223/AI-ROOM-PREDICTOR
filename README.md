@@ -5,6 +5,8 @@
 
 **A full-stack machine-learning application for classifying NYC Airbnb listings.**
 
+**[Open the live room type predictor](https://staywise-ui.vercel.app)**
+
 [![React](https://img.shields.io/badge/React-19-20232A?logo=react)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-6-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Python-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
