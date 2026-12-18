@@ -1,9 +1,45 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "main.py": {
-      "maxDuration": 30,
-      "excludeFiles": "{frontend/**,data/**,notebooks/**,docs/**,ml/research/**,ml/source_artifacts/**,backend/tests/**,backend/.venv/**}"
+  "services": {
+    "staywise-api": {
+      "root": ".",
+      "framework": "fastapi",
+      "functions": {
+        "main.py": {
+          "maxDuration": 30,
+          "excludeFiles": "{frontend/**,data/**,notebooks/**,docs/**,ml/research/**,ml/source_artifacts/**,backend/tests/**,backend/.venv/**}"
+        }
+      }
+    },
+    "frontend": {
+      "root": "frontend",
+      "framework": "vite"
     }
-  }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
+        { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": {
+        "service": "staywise-api"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    }
+  ]
 }

@@ -39,7 +39,13 @@ See `.env.example` for the complete list of variables:
 - `VERIFY_ARTIFACT_CHECKSUMS`: Keep `true` so `.joblib` files are SHA-256 verified prior to deserialization
 - `VITE_API_BASE_URL`: Build-time frontend API origin (leave empty when proxying `/api/v1/*` on the same origin)
 
-## 3. Health & Monitoring Endpoints
+## 3. Vercel Multi-Service Deployment
+
+The root `vercel.json` defines the `staywise-api` FastAPI service and the `frontend` Vite service. Requests under `/api/*` are routed to `staywise-api`; all other paths are routed to the frontend. The frontend uses same-origin `/api/v1/*` requests in production.
+
+No service binding is configured: the browser calls the API through its public rewrite, and there are no server-side service-to-service calls. The root API service imports the application from `backend/` and needs the model artifacts under `ml/artifacts/`; do not deploy `backend/` as a separate duplicate API service. `ml/research/` contains research scripts, not a network service.
+
+## 4. Health & Monitoring Endpoints
 
 | Endpoint | Purpose | Healthy Response |
 |---|---|---|
@@ -48,7 +54,7 @@ See `.env.example` for the complete list of variables:
 | `GET /api/v1/models` | Loaded model versions & formats | `200` (`503` if unloaded) |
 | `GET /api/v1/metrics` | Request counts, prediction counts by mode/class, average latency | `200` JSON |
 
-## 4. Rollback Procedure
+## 5. Rollback Procedure
 
 ### Frontend (Vercel)
 1. Identify the last known-good deployment URL or ID:
@@ -69,7 +75,7 @@ See `.env.example` for the complete list of variables:
    Or re-run `.github/workflows/deploy-production.yml` via **workflow_dispatch** with `git_ref` set to the known-good commit SHA / release tag.
 3. Verify `/health/ready` returns HTTP 200 and `POST /api/v1/predict` succeeds.
 
-## 5. Disaster Recovery & Incident Response
+## 6. Disaster Recovery & Incident Response
 
 1. **Corrupted or tampered model artifact**: Startup fails immediately with `Checksum verification failed`. Restore `ml/artifacts/*.joblib` from the signed release commit/tag and verify checksums against `ml/model_metadata.json`.
 2. **Database recovery**: Not applicable — Staywise is stateless and stores no user database.
