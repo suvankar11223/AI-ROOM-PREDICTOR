@@ -296,19 +296,40 @@ VITE_API_BASE_URL=http://127.0.0.1:8000
 
 ### 3. Run checks
 
-Backend tests:
+Backend lint & tests:
 
 ```bash
 cd backend
+ruff check app tests
 pytest -q
 ```
 
-Frontend type-check and production build:
+Frontend type-check, lint, unit tests, and production build:
 
 ```bash
 cd frontend
+npm run typecheck
+npm run lint
+npm test
 npm run build
 ```
+
+## Containerized & Production Deployment
+
+- **Full local stack (Docker Compose):**
+
+  ```bash
+  docker compose up --build -d
+  ```
+
+  - Frontend (Nginx): <http://127.0.0.1:8080>
+  - Backend readiness: <http://127.0.0.1:8000/health/ready>
+  - Backend liveness: <http://127.0.0.1:8000/health/live>
+  - Runtime metrics: <http://127.0.0.1:8000/api/v1/metrics>
+
+- **Environment variables:** See [`.env.example`](.env.example) for backend (`ENVIRONMENT`, `CORS_ORIGINS`, `VERIFY_ARTIFACT_CHECKSUMS`, `RATE_LIMIT_REQUESTS`, `MAX_REQUEST_BODY_BYTES`) and frontend (`VITE_API_BASE_URL`) configuration.
+- **CI/CD & Security:** Automated pipelines under `.github/workflows/` run linting, unit/contract tests, container builds, Trivy scans, `pip-audit`, `npm audit`, TruffleHog secret scanning, CodeQL, CycloneDX SBOM generation, and GHCR image publishing.
+- **Architecture & Operations Runbook:** See [`docs/architecture.md`](docs/architecture.md) and [`docs/deployment-runbook.md`](docs/deployment-runbook.md).
 
 ## Repository structure
 

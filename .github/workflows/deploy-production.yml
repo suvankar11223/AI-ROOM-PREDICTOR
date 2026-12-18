@@ -1,0 +1,150 @@
+name: Deploy Production
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      git_ref:
+        description: "Git ref or commit SHA to promote to production"
+        required: true
+        default: "main"
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+  deployments: write
+
+jobs:
+  promote-and-deploy:
+    name: Deploy Validated Release to Production
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_APP_URL || '' }}
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.git_ref || github.sha }}
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+
+      - name: Run pre-deployment verification tests
+        working-directory: backend
+        env:
+          ENVIRONMENT: test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          ruff check app tests
+          pytest -q
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute lowercase owner
+        id: owner
+        run: |
+          OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "value=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push immutable production backend image
+        id: prod-backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-backend:prod-${{ github.sha }}
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-backend:production
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push immutable production frontend image
+        id: prod-frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          push: true
+          build-args: |
+            VITE_API_BASE_URL=${{ vars.PRODUCTION_API_URL || '' }}
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-frontend:prod-${{ github.sha }}
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-frontend:production
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trigger production backend deploy hook (if configured)
+        env:
+          RENDER_DEPLOY_HOOK_PROD: ${{ secrets.RENDER_DEPLOY_HOOK_PROD }}
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK_PROD" ]; then
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_PROD"
+          else
+            echo "::notice::RENDER_DEPLOY_HOOK_PROD not set; production image published to GHCR."
+          fi
+
+      - name: Deploy frontend to Vercel production (if configured)
+        id: vercel-prod
+        working-directory: frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_UI }}
+          VITE_API_BASE_URL: ${{ vars.PRODUCTION_API_URL }}
+        run: |
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+            npx --yes vercel@49 pull --yes --environment=production --token="$VERCEL_TOKEN"
+            DEPLOY_URL=$(npx --yes vercel@49 deploy --prod --token="$VERCEL_TOKEN" --build-env VITE_API_BASE_URL="$VITE_API_BASE_URL")
+            echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Vercel secrets (VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID_UI) not configured; skipping automated Vercel production deploy."
+          fi
+
+      - name: Post-deployment production health & functional smoke checks
+        env:
+          PROD_API_URL: ${{ vars.PRODUCTION_API_URL }}
+          PROD_APP_URL: ${{ steps.vercel-prod.outputs.url || vars.PRODUCTION_APP_URL }}
+        run: |
+          if [ -n "$PROD_API_URL" ]; then
+            for i in $(seq 1 18); do
+              if curl -fsS "${PROD_API_URL%/}/health/ready" >/dev/null; then
+                break
+              fi
+              sleep 5
+            done
+            curl -fsS "${PROD_API_URL%/}/health/ready"
+            curl -fsS -X POST "${PROD_API_URL%/}/api/v1/predict" \
+              -H "Content-Type: application/json" \
+              -d '{"mode":"without_reviews","listing":{"neighbourhood_group":"Manhattan","neighbourhood":"Midtown","latitude":40.7549,"longitude":-73.9840,"price":180,"minimum_nights":2,"availability_365":120,"calculated_host_listings_count":1}}'
+          fi
+          if [ -n "$PROD_APP_URL" ]; then
+            curl -fsS "$PROD_APP_URL" >/dev/null
+          fi
+
+      - name: Write production deployment summary
+        run: |
+          {
+            echo "### Production Deployment Summary"
+            echo "- Deployed Ref: \`${{ inputs.git_ref || github.ref_name }}\` (\`${{ github.sha }}\`)"
+            echo "- Backend Image Digest: \`${{ steps.prod-backend.outputs.digest }}\`"
+            echo "- Frontend Image Digest: \`${{ steps.prod-frontend.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

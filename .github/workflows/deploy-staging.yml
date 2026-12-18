@@ -1,0 +1,141 @@
+name: Deploy Staging
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+  deployments: write
+
+jobs:
+  publish-containers:
+    name: Publish Staging Container Images (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      backend_digest: ${{ steps.build-backend.outputs.digest }}
+      frontend_digest: ${{ steps.build-frontend.outputs.digest }}
+      image_tag: sha-${{ github.sha }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute lowercase owner
+        id: owner
+        run: |
+          OWNER_LOWER="$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "value=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push backend image
+        id: build-backend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-backend:sha-${{ github.sha }}
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-backend:staging
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push frontend image
+        id: build-frontend
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: frontend/Dockerfile
+          push: true
+          build-args: |
+            VITE_API_BASE_URL=${{ vars.STAGING_API_URL || '' }}
+          tags: |
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-frontend:sha-${{ github.sha }}
+            ghcr.io/${{ steps.owner.outputs.value }}/ai-room-predictor-frontend:staging
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-staging:
+    name: Deploy & Smoke Test Staging
+    needs: publish-containers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_APP_URL || '' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Trigger backend staging deploy hook (if configured)
+        env:
+          RENDER_DEPLOY_HOOK_STAGING: ${{ secrets.RENDER_DEPLOY_HOOK_STAGING }}
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK_STAGING" ]; then
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_STAGING"
+          else
+            echo "::notice::RENDER_DEPLOY_HOOK_STAGING is not configured; backend image published to GHCR only."
+          fi
+
+      - name: Deploy frontend staging preview to Vercel (if configured)
+        id: vercel-staging
+        working-directory: frontend
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID_UI }}
+          VITE_API_BASE_URL: ${{ vars.STAGING_API_URL }}
+        run: |
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+            npx --yes vercel@49 pull --yes --environment=preview --token="$VERCEL_TOKEN"
+            DEPLOY_URL=$(npx --yes vercel@49 deploy --token="$VERCEL_TOKEN" --build-env VITE_API_BASE_URL="$VITE_API_BASE_URL")
+            echo "url=$DEPLOY_URL" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Vercel repository secrets (VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID_UI) are not configured; skipping Vercel staging deploy."
+          fi
+
+      - name: Run staging smoke checks
+        env:
+          TARGET_APP_URL: ${{ steps.vercel-staging.outputs.url || vars.STAGING_APP_URL }}
+          TARGET_API_URL: ${{ vars.STAGING_API_URL }}
+        run: |
+          if [ -n "$TARGET_API_URL" ]; then
+            for i in $(seq 1 12); do
+              if curl -fsS "${TARGET_API_URL%/}/health/ready" >/dev/null; then
+                break
+              fi
+              sleep 5
+            done
+            curl -fsS "${TARGET_API_URL%/}/health/ready"
+            curl -fsS -X POST "${TARGET_API_URL%/}/api/v1/predict" \
+              -H "Content-Type: application/json" \
+              -d '{"mode":"without_reviews","listing":{"neighbourhood_group":"Manhattan","neighbourhood":"Midtown","latitude":40.7549,"longitude":-73.9840,"price":180,"minimum_nights":2,"availability_365":120,"calculated_host_listings_count":1}}'
+          fi
+          if [ -n "$TARGET_APP_URL" ]; then
+            curl -fsS "$TARGET_APP_URL" >/dev/null
+          fi
+
+      - name: Record deployment metadata
+        run: |
+          {
+            echo "### Staging Deployment Summary"
+            echo "- Commit SHA: \`${{ github.sha }}\`"
+            echo "- Backend Image Digest: \`${{ needs.publish-containers.outputs.backend_digest }}\`"
+            echo "- Frontend Image Digest: \`${{ needs.publish-containers.outputs.frontend_digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

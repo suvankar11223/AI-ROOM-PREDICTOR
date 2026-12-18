@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: staywise-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /health/ready
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LOG_LEVEL
+        value: INFO
+      - key: VERIFY_ARTIFACT_CHECKSUMS
+        value: "true"
+      - key: ENABLE_API_DOCS
+        value: "true"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: CORS_ORIGINS
+        sync: false

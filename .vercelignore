@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+backend/.venv
+backend/tests
+backend/__pycache__
+frontend
+data
+notebooks
+docs
+ml/research
+ml/source_artifacts
+DEPLOYMENT_STATE.md
+*.md

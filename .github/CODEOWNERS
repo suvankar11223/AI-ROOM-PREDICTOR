@@ -1,0 +1,4 @@
+# Default code owners for Staywise
+* @suvankar11223
+/.github/ @suvankar11223
+/ml/artifacts/ @suvankar11223
